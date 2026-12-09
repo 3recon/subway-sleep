@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
 import { parseTracker, Rides, type Ride } from './rides.ts';
 import { messengerFromEnv } from './toss.ts';
-import { getNetwork, getTrains, refreshNetwork, simulated } from './trains.ts';
+import { getNetwork, getTrains, refreshNetwork, simulated, startCollector } from './trains.ts';
 
 const PORT = Number(process.env.PORT || 8787);
 const ORIGINS = new Set((process.env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean));
@@ -25,8 +25,7 @@ function save(list: Ride[]) {
   }
 }
 
-refreshNetwork();
-setInterval(refreshNetwork, 3600_000);
+startCollector();
 
 const rides = new Rides({ getTrains, push: toss.push, onChange: save }, toss.mode === 'off' ? [] : load());
 setInterval(() => rides.tick(Date.now()).catch((e) => console.error('[추적]', e)), 2000);

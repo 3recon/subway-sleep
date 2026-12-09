@@ -108,7 +108,7 @@ export function Setup({ onStart }: { onStart: (trip: Trip, push: boolean) => voi
   useEffect(() => { fetchPushConfig().then((c) => setCanPush(c.mode !== 'off'), () => {}); }, []);
 
   const full = spec.from && spec.to ? (spec as RouteSpec) : null;
-  const learned = network ? Object.keys(network.seconds).length : 0;
+  const learned = network ? Object.keys(network.seconds).length + Object.keys(network.predicted ?? {}).length : 0;
 
   const pick = (name: string) => {
     if (!picking) return;
@@ -189,7 +189,7 @@ export function Setup({ onStart }: { onStart: (trip: Trip, push: boolean) => voi
             : route === null && <p role="alert" className="mt-3 rounded-2xl bg-secondary p-4 text-[15px]">이 역들을 잇는 길을 찾지 못했어요. 경유역을 바꿔 보세요.</p>}
           {route && (
             <p className="mt-2 pl-1 text-sm text-muted-foreground">
-              {simulated ? '모의 데이터로 계산했어요.' : learned ? '실제 열차 움직임으로 잰 역간 시간을 반영했어요.' : '아직 잰 시간이 적어 평균 시간으로 계산했어요.'}
+              {simulated ? '모의 데이터로 계산했어요.' : learned ? '지금 달리는 열차로 잰 역간 시간과 실시간 위치로 계산했어요.' : '역간 시간을 재는 중이라 평균 시간으로 계산했어요.'}
             </p>
           )}
         </>

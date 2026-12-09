@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { learn } from '../server/trains.ts';
+import { fixDirections, learn, learnPredicted, trainsFromArrivals } from '../server/trains.ts';
 import { simulate } from '../server/sim.ts';
 import {
   candidates, lastLeg, legOf, lenOf, move, nameAt, nextLeg, parseTrains, progressNow, secondsLeft, settle, stageOf, start, update,
@@ -138,11 +138,30 @@ describe('열차 맞추기', () => {
     expect(progressNow(t, T0 + 4 * SEC * 1000)).toBeCloseTo(3, 1);
   });
 
-  it('배운 구간 시간을 열차 움직임으로 갱신한다', () => {
+  it('위치가 드문드문 갱신돼 여러 역을 건너뛰면 걸린 시간을 구간마다 나눠 넣고, 급행은 재지 않는다', () => {
     const n = seedNetwork(SEC);
-    learn(n, [train({ trainNo: 'L1', station: id2(222), status: 1, receivedAt: T0 })], T0);
-    learn(n, [train({ trainNo: 'L1', station: id2(223), status: 1, receivedAt: T0 + 100_000 })], T0 + 100_000);
-    expect(n.seconds[segKey(id2(222), id2(223))]).toBe(100);
+    learn(n, [train({ trainNo: 'S1', station: id2(210), status: 1, receivedAt: T0 })], T0);
+    learn(n, [train({ trainNo: 'S1', station: id2(213), status: 1, receivedAt: T0 + 300_000 })], T0 + 300_000);
+    expect([segKey(id2(210), id2(211)), segKey(id2(211), id2(212)), segKey(id2(212), id2(213))].map((k) => n.seconds[k])).toEqual([100, 100, 100]);
+    learn(n, [train({ trainNo: 'E1', station: id2(230), status: 1, receivedAt: T0, express: true })], T0);
+    learn(n, [train({ trainNo: 'E1', station: id2(231), status: 1, receivedAt: T0 + 60_000, express: true })], T0 + 60_000);
+    expect(n.seconds[segKey(id2(230), id2(231))]).toBeUndefined();
+  });
+
+  it('배운 구간 시간을 열차 움직임으로 갱신하고, 튀는 값은 중앙값으로 걸러 낸다', () => {
+    const n = seedNetwork(SEC);
+    const k = segKey(id2(222), id2(223));
+    const pass = (no: string, at: number, dt: number) => {
+      learn(n, [train({ trainNo: no, station: id2(222), status: 1, receivedAt: at })], at);
+      learn(n, [train({ trainNo: no, station: id2(223), status: 1, receivedAt: at + dt * 1000 })], at + dt * 1000);
+    };
+    pass('L1', T0, 100);
+    expect(n.seconds[k]).toBe(100);
+    pass('L2', T0, 90);
+    pass('L3', T0, 30); // 한 번 튐
+    expect(n.seconds[k]).toBe(90);
+    pass('L4', T0, 95);
+    expect(n.seconds[k]).toBe(93);
     learn(n, [train({ trainNo: 'L1', station: id2(224), status: 1, receivedAt: T0 + 5_000_000 })], T0 + 5_000_000); // 너무 길면 버린다
     expect(n.seconds[segKey(id2(223), id2(224))]).toBeUndefined();
   });
@@ -192,6 +211,52 @@ describe('모의 열차로 끝까지', () => {
       const arrive = events.find((e) => e.leg === i && e.stage === 'arrive')!;
       if (lenOf(tr.legs[i]) > 1) expect(strong!.at).toBeLessThan(arrive.at);
     }
+  });
+});
+
+describe('일괄 도착정보로 처음부터 구간 시간 채우기', () => {
+  const row = (over: Record<string, string>) => ({ subwayId: '1002', btrainNo: '2001', updnLine: '내선', statnId: id2(222), arvlCd: '99', barvlDt: '0', recptnDt: '2026-12-08 08:00:00', bstatnId: '1002000211', btrainSttus: '일반', ...over });
+  it('같은 열차의 이웃 역 도착 예정 시간 차이로 예측 구간 시간을 만든다', () => {
+    const n = seedNetwork(SEC);
+    learnPredicted(n, [row({ statnId: id2(222), barvlDt: '60' }), row({ statnId: id2(223), barvlDt: '150', recptnDt: '2026-12-08 08:00:10' }),
+      row({ statnId: id2(225), barvlDt: '400' })]); // 이웃이 아닌 역은 무시
+    expect(n.predicted[segKey(id2(222), id2(223))]).toBe(100);
+    expect(Object.keys(n.predicted)).toHaveLength(1);
+    // 잰 값이 없으면 예측값으로 길과 시간을 계산한다
+    expect(makeLeg(n, 0, [id2(222), id2(223)]).times).toEqual([100]);
+  });
+
+  it('잰 값과 함께 있는 구간이 50개 이상이면 예측값을 그 비율로 보정한다', async () => {
+    const { calibratePredicted, predictedOf } = await import('../shared/network.ts');
+    const n = seedNetwork(SEC);
+    const keys = Object.entries(n.next[0]).flatMap(([a, l]) => l.map((b) => segKey(a, b)));
+    keys.slice(0, 49).forEach((k) => { n.predicted[k] = 100; n.seconds[k] = 90; });
+    expect(calibratePredicted(n)).toBe(1); // 아직 적다
+    keys.slice(0, 60).forEach((k) => { n.predicted[k] = 100; n.seconds[k] = 90; });
+    n.predicted[keys[70]] = 200;
+    expect(calibratePredicted(n)).toBeCloseTo(0.9);
+    expect(predictedOf(n, keys[70])).toBe(180);
+    expect(makeLeg(n, 0, [keys[70].split('>')[0], keys[70].split('>')[1]]).times).toEqual([180]);
+  });
+
+  it('위치 정보의 상·하행 번호가 노선도와 반대인 노선은 종착역 방향을 보고 뒤집는다', () => {
+    const n = seedNetwork(SEC);
+    const ids = Object.keys(n.stations).filter((i) => n.stations[i].line === '1003').sort();
+    const last = ids[ids.length - 1];
+    // 노선도에서 last 쪽으로 가는 방향 번호
+    const toLast = (n.next[0][ids[5]] ?? []).includes(ids[6]) ? 0 : 1;
+    const wrong = ids.slice(3, 9).map((st, i) => train({ trainNo: `W${i}`, line: '1003', station: st, updn: (1 - toLast) as 0 | 1, terminal: last }));
+    const fixed = fixDirections(n, '1003', wrong);
+    expect(n.flipped?.['1003']).toBe(true);
+    expect(fixed.every((t) => t.updn === toLast)).toBe(true);
+    const right = ids.slice(3, 9).map((st, i) => train({ trainNo: `R${i}`, line: '1004', station: st, updn: toLast, terminal: last }));
+    expect(fixDirections(n, '1004', right)).toEqual(right);
+  });
+
+  it('지금 역에 있는 열차만 위치로 쓴다', () => {
+    const t = trainsFromArrivals([row({ arvlCd: '1' }), row({ arvlCd: '1', statnId: id2(223) }), row({ btrainNo: '2002', arvlCd: '5' }), row({ btrainNo: '2003', arvlCd: '2', btrainSttus: '급행' })]);
+    expect(t.map((x) => [x.trainNo, x.station, x.status, x.express])).toEqual([['2001', id2(222), 1, false], ['2003', id2(222), 2, true]]);
+    expect(t[0].updn).toBe(0);
   });
 });
 
