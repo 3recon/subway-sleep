@@ -5,8 +5,10 @@ import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import * as alarm from '@/lib/alarm';
 import { specLabel, useNetwork, useRoute, useSavedRoutes, useStationNames, type RouteSpec } from '@/lib/network';
+import { useLiveTrains, useNow } from '@/lib/live';
 import { fetchPushConfig } from '@/lib/push';
 import type { Trip } from '../../shared/engine.ts';
+import { clock, planTimes } from '../../shared/eta.ts';
 import { TRANSFER_SEC } from '../../shared/network.ts';
 import type { Route } from '../../shared/route.ts';
 import { LineBadge } from './LineBadge';
@@ -14,6 +16,7 @@ import { StationPicker } from './StationPicker';
 
 const MAX_VIA = 3;
 const minutes = (sec: number) => Math.max(1, Math.round(sec / 60));
+const waitText = (ms: number) => (ms < 30_000 ? '곧 들어와요' : `${Math.round(ms / 60_000)}분 뒤`);
 
 function Choice({ label, value, options, onChange }: { label: string; value: string; options: [string, string][]; onChange: (v: string) => void }) {
   return (
@@ -32,30 +35,57 @@ function Choice({ label, value, options, onChange }: { label: string; value: str
 }
 
 function RouteSummary({ route, favorite, onFavorite }: { route: Route; favorite: boolean; onFavorite: () => void }) {
+  const trains = useLiveTrains(route.legs.map((l) => l.line));
+  const now = useNow();
+  const plan = trains && planTimes(route.legs, trains, now);
+  const first = plan?.legs[0];
   return (
     <section aria-label="추천 경로" className="mt-3 rounded-3xl bg-card p-4">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-[15px]">
-          <b className="text-xl font-bold">약 {minutes(route.seconds)}분</b>
-          <span className="ml-2 text-muted-foreground">{route.transfers ? `환승 ${route.transfers}번` : '갈아타지 않아요'}</span>
-        </p>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          {plan ? (
+            <>
+              <p className="text-xl font-bold tabular-nums">{clock(plan.arrive)} 도착{!plan.live && <span className="text-base font-semibold text-muted-foreground"> 예상</span>}</p>
+              <p className="text-[15px] text-muted-foreground">
+                {minutes((plan.arrive - now) / 1000)}분 · {route.transfers ? `환승 ${route.transfers}번` : '갈아타지 않아요'}
+              </p>
+            </>
+          ) : (
+            <p className="text-[15px]">
+              <b className="text-xl font-bold">약 {minutes(route.seconds)}분</b>
+              <span className="ml-2 text-muted-foreground">{route.transfers ? `환승 ${route.transfers}번` : '갈아타지 않아요'}</span>
+            </p>
+          )}
+        </div>
         <Button variant="ghost" size="icon" className="size-11 rounded-full" aria-pressed={favorite} aria-label={favorite ? '즐겨찾기에서 빼기' : '즐겨찾기에 넣기'} onClick={onFavorite}>
           <Star className={favorite ? 'fill-alarm text-alarm' : 'text-muted-foreground'} />
         </Button>
       </div>
+      {first && (
+        <p role="status" className="mt-2 rounded-xl bg-secondary px-3 py-2 text-[15px]">
+          {first.live
+            ? <><b className="font-semibold">{route.legs[0].names[0]}역 다음 열차 {waitText(first.board - now)}</b> <span className="text-muted-foreground">({clock(first.board)})</span></>
+            : <span className="text-muted-foreground">{route.legs[0].names[0]}역으로 오는 열차가 아직 안 보여요.</span>}
+        </p>
+      )}
       <ol className="mt-3 flex flex-col">
-        {route.legs.map((leg, i) => (
-          <li key={i}>
-            {i > 0 && <p className="py-2 pl-9 text-sm text-muted-foreground">{leg.names[0]}에서 갈아타기 · 약 {minutes(TRANSFER_SEC)}분</p>}
-            <div className="flex items-start gap-3">
-              <LineBadge line={leg.line} className="mt-0.5" />
-              <div className="min-w-0">
-                <p className="text-base font-semibold">{leg.names[0]} → {leg.names[leg.names.length - 1]}</p>
-                <p className="text-sm text-muted-foreground">{leg.names[1]} 방면 · {leg.path.length - 1}개 역 · 약 {minutes(leg.times.reduce((a, b) => a + b, 0))}분</p>
+        {route.legs.map((leg, i) => {
+          const t = plan?.legs[i];
+          return (
+            <li key={i}>
+              {i > 0 && <p className="py-2 pl-9 text-sm text-muted-foreground">{leg.names[0]}에서 갈아타기{t?.live ? ` · ${clock(t.board)} 열차` : ` · 약 ${minutes(TRANSFER_SEC)}분`}</p>}
+              <div className="flex items-start gap-3">
+                <LineBadge line={leg.line} className="mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-base font-semibold">{leg.names[0]} → {leg.names[leg.names.length - 1]}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {leg.names[1]} 방면 · {leg.path.length - 1}개 역 · {t ? <span className="tabular-nums">{clock(t.board)} → {clock(t.arrive)}</span> : `약 ${minutes(leg.times.reduce((x, y) => x + y, 0))}분`}
+                  </p>
+                </div>
               </div>
-            </div>
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ol>
     </section>
   );

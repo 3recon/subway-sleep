@@ -194,3 +194,28 @@ describe('모의 열차로 끝까지', () => {
     }
   });
 });
+
+describe('실시간 도착 시각', () => {
+  it('출발역에 가장 먼저 오는 열차와, 환승역에 걸어간 뒤 오는 열차로 시각을 계산한다', async () => {
+    const { nextTrain, planTimes, WALK_SEC } = await import('../shared/eta.ts');
+    const r = findRoute(net, '강남', '사당')!;
+    const leg = r.legs[0];
+    const trains = [train({ trainNo: 'A', station: id2(220) }), train({ trainNo: 'B', station: id2(217) }), train({ trainNo: 'X', station: id2(221), express: true })];
+    expect(nextTrain(leg, trains, T0)).toEqual({ at: T0 + 2 * SEC * 1000, trainNo: 'A' });
+    // A가 오기 전에 역에 못 가면 B
+    expect(nextTrain(leg, trains, T0, T0 + 4 * SEC * 1000)?.trainNo).toBe('B');
+
+    const real = seedNetwork(122); // 실제와 비슷한 역간 시간
+    const two = findRoute(real, '강남', '종로3가')!;
+    const byLine = new Map([['1002', simulate('1002', T0, 122)], ['1003', simulate('1003', T0, 122)]]);
+    const plan = planTimes(two.legs, byLine, T0);
+    expect(plan.live).toBe(true);
+    const [a, b] = plan.legs;
+    expect(a.board).toBeGreaterThanOrEqual(T0 - 15_000);
+    expect(a.arrive - a.board).toBe(122 * 1000);
+    expect(b.board).toBeGreaterThanOrEqual(a.arrive + WALK_SEC * 1000 - 15_000);
+    expect(plan.arrive).toBe(b.arrive);
+    // 다음 노선 정보가 없으면 평균 대기로 추정
+    expect(planTimes(two.legs, new Map([['1002', byLine.get('1002')!]]), T0).live).toBe(false);
+  });
+});

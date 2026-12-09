@@ -9,6 +9,11 @@ import type { PushState } from '@/lib/push';
 import type { useRide } from '@/lib/useRide';
 import { lastLeg, legOf, lenOf, nameAt, secondsLeft, type Tracker } from '../../shared/engine.ts';
 import type { Leg } from '../../shared/route.ts';
+import { LINES } from '../../shared/lines.ts';
+
+const LINES_NAME = (line: string) => LINES[line]?.name ?? line;
+import { useLiveTrains } from '@/lib/live';
+import { clock, planTimes, WALK_SEC } from '../../shared/eta.ts';
 import { LineBadge } from './LineBadge';
 
 type RideState = ReturnType<typeof useRide>;
@@ -91,6 +96,17 @@ export function Ride({ ride, tracker }: { ride: RideState; tracker: Tracker }) {
   const whole = legs.reduce((s, l) => s + lenOf(l), 0);
   const done = legs.slice(0, tracker.leg).reduce((s, l) => s + lenOf(l), 0) + Math.max(0, Math.min(progress ?? 0, len));
 
+  // 지금 열차 위치로 남은 구간의 탑승·도착 시각을 계산한다.
+  const now = Date.now();
+  const trains = useLiveTrains(legs.slice(tracker.leg).map((l) => l.line));
+  const rest = legs.slice(tracker.leg + 1);
+  const legArrive = progress !== null && leftSec !== null ? now + leftSec * 1000 : null;
+  const plan = trains && (legArrive === null
+    ? planTimes(legs.slice(tracker.leg), trains, now)
+    : planTimes(rest, trains, now, legArrive + WALK_SEC * 1000));
+  const finalArrive = plan && (rest.length || legArrive === null ? plan.arrive : legArrive);
+  const nextBoard = plan && legArrive !== null ? plan.legs[0] : null;
+
   // 환승역 도착 알람은 다음 구간으로 넘어간 뒤에도 그 역 이름으로 보여 준다.
   const ringingLegIndex = ride.ringingLeg ?? tracker.leg;
   const ringingStop = nameAt(legs[ringingLegIndex], lenOf(legs[ringingLegIndex]));
@@ -126,6 +142,12 @@ export function Ride({ ride, tracker }: { ride: RideState; tracker: Tracker }) {
         </p>
         <h1 className="mt-1 text-[40px] leading-tight font-bold tracking-tight tabular-nums">{headline}</h1>
         <p className="mt-2 text-lg text-muted-foreground">{sub}</p>
+        {(finalArrive ?? legArrive) && (
+          <p className="mt-3 text-lg font-semibold tabular-nums">
+            {dest} {clock((finalArrive ?? legArrive)!)} 도착 예정
+            {next && nextBoard && <span className="block text-base font-normal text-muted-foreground">{stop}에서 {nextBoard.live ? `${clock(nextBoard.board)} ${LINES_NAME(next.line)} 열차로 갈아타요` : `${LINES_NAME(next.line)}으로 갈아타요`}</span>}
+          </p>
+        )}
 
         <div className="mt-10" aria-hidden>
           <div className="relative h-2 rounded-full bg-muted">
