@@ -6,7 +6,7 @@ import {
   type Stage, type Train, type Tracker, type Trip,
 } from '../shared/engine.ts';
 import { addArrivals, connect, empty, SEED, seedId, seedNetwork, segKey } from '../shared/network.ts';
-import { findRoute, makeLeg } from '../shared/route.ts';
+import { findRoute, makeLeg, stationKey } from '../shared/route.ts';
 
 const SEC = 15;
 const net = seedNetwork(SEC);
@@ -46,6 +46,16 @@ describe('실시간 도착정보로 노선도 만들기', () => {
 });
 
 describe('최단 경로', () => {
+  it('표기만 다른 같은 역은 하나로, 이름만 같은 먼 역은 따로 본다', () => {
+    const key = (name: string, line = '1001') => stationKey({ id: '', name, line });
+    expect(key('서울')).toBe('서울역');
+    expect(key('서울역', '1032')).toBe('서울역');
+    expect(key('올림픽공원(한국체대)', '1005')).toBe(key('올림픽공원', '1009'));
+    expect(key('신촌(경의중앙선)', '1063')).not.toBe(key('신촌', '1002'));
+    expect(key('양평', '1005')).not.toBe(key('양평', '1063'));
+    expect(key('총신대입구(이수)', '1004')).toBe(key('총신대입구(이수)', '1007'));
+  });
+
   it('갈아타는 길을 찾는다', () => {
     expect(summary('강남', '종로3가')).toBe('2:강남>교대 3:교대>종로3가');
     expect(summary('강남', '사당')).toBe('2:강남>사당');

@@ -55,7 +55,7 @@ async function callApi(path: string): Promise<any> {
 /** 실시간 도착정보 전체를 받아 노선도에 더한다. */
 async function collectNetwork() {
   const first = await callApi('realtimeStationArrival/ALL');
-  if (!first) return;
+  if (!first) { failedAt = Date.now(); return; } // 운행이 끝난 시간
   const rows: Record<string, string>[] = [...(first.realtimeArrivalList ?? [])];
   const total = Number(first.errorMessage?.total ?? rows.length);
   // 한 번에 다 오지 않으면 1000건씩 나눠 받는다.
@@ -71,11 +71,14 @@ async function collectNetwork() {
 }
 
 let collecting: Promise<void> | null = null;
+let failedAt = 0;
+/** 실패하면 하루 호출 한도를 아끼려고 한동안 다시 시도하지 않는다. */
+const RETRY_AFTER = 10 * 60_000;
 /** 노선도가 비었거나 오래됐으면 다시 모은다. */
 export function refreshNetwork(): Promise<void> {
-  if (simulated || Date.now() - network.builtAt < NETWORK_TTL) return Promise.resolve();
+  if (simulated || Date.now() - network.builtAt < NETWORK_TTL || Date.now() - failedAt < RETRY_AFTER) return Promise.resolve();
   return (collecting ??= collectNetwork()
-    .catch((e) => console.error('[노선도]', (e as Error).message))
+    .catch((e) => { failedAt = Date.now(); console.error('[노선도]', (e as Error).message); })
     .finally(() => { collecting = null; }));
 }
 

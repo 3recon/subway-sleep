@@ -1,5 +1,5 @@
-import { isLoopMain } from './lines.ts';
-import { lineAverages, segmentSeconds, TRANSFER_SEC, type Network, type Updn } from './network.ts';
+import { isLoopMain, LINES } from './lines.ts';
+import { lineAverages, segmentSeconds, TRANSFER_SEC, type Network, type Station, type Updn } from './network.ts';
 
 /** 한 열차로 가는 구간. 같은 노선·같은 방향으로 이어진 역들. */
 export interface Leg {
@@ -31,21 +31,39 @@ const parse = (n: Node): [string, Updn] => [n.slice(0, -2), Number(n.slice(-1)) 
 const changesTrain = (net: Network, a: string, b: string) =>
   net.stations[a]?.line === '1002' && isLoopMain(a) !== isLoopMain(b);
 
+/** 이름만 같고 서로 먼 역. 노선 이름을 붙여 구분한다. */
+const SAME_NAME_ONLY = new Set(['양평']);
+
+/**
+ * 사용자가 고르는 역 이름. 표기만 다른 같은 역은 하나로 모은다.
+ * '서울'·'서울역' → '서울역', '올림픽공원(한국체대)' → '올림픽공원'. '신촌(경의중앙선)'처럼 노선을 밝힌 이름은 그대로 둔다.
+ */
+export function stationKey(s: Station): string {
+  let k = s.name.trim();
+  if (!/선\)$/.test(k)) k = k.replace(/\(.*\)$/, '');
+  k = k.replace(/역$/, '');
+  if (k === '서울') return '서울역';
+  return SAME_NAME_ONLY.has(k) ? `${k}(${LINES[s.line]?.name ?? s.line})` : k;
+}
+
+/** 역 이름 → 역 ID들(노선마다 하나). 같은 이름끼리 갈아탈 수 있다. */
 export function namesOf(net: Network): Map<string, string[]> {
   const map = new Map<string, string[]>();
-  for (const s of Object.values(net.stations)) map.set(s.name, [...(map.get(s.name) ?? []), s.id]);
+  for (const s of Object.values(net.stations)) {
+    const k = stationKey(s);
+    map.set(k, [...(map.get(k) ?? []), s.id]);
+  }
   return map;
 }
 
-/** 역마다 갈아탈 수 있는 다른 노선의 역 */
+/**
+ * 역마다 갈아탈 수 있는 다른 노선의 역.
+ * 실시간 API의 환승 묶음(statnList)은 빠지거나 엉뚱한 역이 섞여 있어(예: 소사-일산) 쓰지 않고 이름으로 판단한다.
+ */
 function transferMap(net: Network, byName: Map<string, string[]>): Map<string, string[]> {
-  const byGroup = new Map<string, string[]>();
-  for (const [id, key] of Object.entries(net.groups)) byGroup.set(key, [...(byGroup.get(key) ?? []), id]);
   const map = new Map<string, string[]>();
   for (const s of Object.values(net.stations)) {
-    const out = new Set([...(byName.get(s.name) ?? []), ...(byGroup.get(net.groups[s.id]) ?? [])]);
-    out.delete(s.id);
-    const list = [...out].filter((x) => net.stations[x]);
+    const list = (byName.get(stationKey(s)) ?? []).filter((x) => x !== s.id);
     if (list.length) map.set(s.id, list);
   }
   return map;
