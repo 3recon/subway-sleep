@@ -16,13 +16,15 @@ interface Props {
   progress: number | null;
   /** 구간마다 탑승·도착 예정 시각. 지난 구간이나 모르면 null */
   times: (LegTimes | null)[];
+  /** 지금 구간에 '타고 있어요/기다리는 중' 표시. 경로 미리 보기에서는 끈다 */
+  showNow?: boolean;
 }
 
 const PASSED = '#d5dbd8';
 const colorOf = (line: string) => LINES[line]?.color ?? '#888';
 
 /** 지도 앱 길찾기처럼 세로 노선 줄에 역을 찍어 보여 준다. 갈아탈 역과 내릴 역에 종 표시를 단다. */
-export function Journey({ legs, current, progress, times }: Props) {
+export function Journey({ legs, current, progress, times, showNow = true }: Props) {
   const last = legs.length - 1;
   return (
     <div className="grid grid-cols-[1.75rem_1fr] gap-x-3">
@@ -54,7 +56,7 @@ export function Journey({ legs, current, progress, times }: Props) {
                 <LineBadge line={leg.line} />
                 <span>{leg.names[1]} 방면</span>
                 <span className="text-muted-foreground">{lenOf(leg)}개 역</span>
-                {isNow && <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-bold text-primary">{progress !== null && progress >= 0.1 ? '타고 있어요' : '기다리는 중'}</span>}
+                {isNow && showNow && <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-bold text-primary">{progress !== null && progress >= 0.1 ? '타고 있어요' : '기다리는 중'}</span>}
               </p>
             </div>
 
