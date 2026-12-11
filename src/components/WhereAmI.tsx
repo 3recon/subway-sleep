@@ -59,7 +59,7 @@ export function WhereAmI({ open, onOpenChange, legs, fromLeg, current, onPlace }
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange} showSwipeHandle>
-      <DrawerContent className="dark">
+      <DrawerContent>
         {state.kind === 'locating' && (
           <DrawerHeader className="px-5 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
             <DrawerTitle className="text-left text-xl font-bold">위치를 확인하고 있어요</DrawerTitle>

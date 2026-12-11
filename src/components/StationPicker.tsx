@@ -62,7 +62,7 @@ export function StationPicker({ open, title, stations, lines, exclude, onClose, 
           <Chip active={line === null} onClick={() => setLine(null)}>전체</Chip>
           {lines.map((l) => (
             <Chip key={l.line} active={line === l.line} onClick={() => setLine(line === l.line ? null : l.line)}>
-              <LineBadge line={l.line} />{/^\d/.test(LINES[l.line]?.short ?? '') ? <span>호선</span> : null}
+              <LineBadge line={l.line} /><span>{/^\d$/.test(LINES[l.line]?.short ?? '') ? '호선' : LINES[l.line]?.short}</span>
             </Chip>
           ))}
         </div>
