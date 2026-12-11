@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { avgSec, candidates, lastLeg, legOf, lenOf, nextLeg, progressNow, RANK, secondsLeft, select, settle, stageOf, start, update, type Candidate, type Tracker, type Train, type Trip } from '../../shared/engine.ts';
+import { avgSec, candidates, lastLeg, legOf, lenOf, nextLeg, placeAt, progressNow, RANK, secondsLeft, select, settle, stageOf, start, update, type Candidate, type Tracker, type Train, type Trip } from '../../shared/engine.ts';
 import * as alarm from './alarm';
 import { API } from './network';
 import { usePush } from './push';
@@ -145,6 +145,16 @@ export function useRide() {
     setTracker((s) => s && { ...s, mode: 'onboard', trainNo: null, progress: 0, at: Date.now(), source: 'estimated' });
   }, []);
 
+  /** 사용자가 알려 준 위치(legIndex 구간의 index번째 역)로 옮긴다. */
+  const place = useCallback((legIndex: number, index: number) => {
+    acked.current = 0;
+    setTracker((s) => {
+      if (!s) return s;
+      const trains = feed && feed.line === s.trip.legs[legIndex]?.line ? feed.trains : null;
+      return placeAt(s, legIndex, index, trains, Date.now());
+    });
+  }, [feed]);
+
   const options = tracker && feed && feed.line === line ? candidates(feed.trains, tracker, now) : [];
-  return { tracker, leg, progress, left, leftSec, ringingLeg: ringing ? ringingLeg.current : null, ringing, simulated: feed?.simulated ?? false, options, push, begin, finish, dismiss, choose, boarded };
+  return { tracker, leg, progress, left, leftSec, ringingLeg: ringing ? ringingLeg.current : null, ringing, simulated: feed?.simulated ?? false, options, push, begin, finish, dismiss, choose, boarded, place };
 }

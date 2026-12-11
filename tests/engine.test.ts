@@ -239,18 +239,21 @@ describe('일괄 도착정보로 처음부터 구간 시간 채우기', () => {
     expect(makeLeg(n, 0, [keys[70].split('>')[0], keys[70].split('>')[1]]).times).toEqual([180]);
   });
 
-  it('위치 정보의 상·하행 번호가 노선도와 반대인 노선은 종착역 방향을 보고 뒤집는다', () => {
+  it('위치 정보의 상·하행 번호가 노선도와 반대인 노선은 실제 움직임을 보고 뒤집고, 순환선은 그대로 둔다', () => {
     const n = seedNetwork(SEC);
     const ids = Object.keys(n.stations).filter((i) => n.stations[i].line === '1003').sort();
-    const last = ids[ids.length - 1];
-    // 노선도에서 last 쪽으로 가는 방향 번호
-    const toLast = (n.next[0][ids[5]] ?? []).includes(ids[6]) ? 0 : 1;
-    const wrong = ids.slice(3, 9).map((st, i) => train({ trainNo: `W${i}`, line: '1003', station: st, updn: (1 - toLast) as 0 | 1, terminal: last }));
-    const fixed = fixDirections(n, '1003', wrong);
+    const fwd = (n.next[0][ids[5]] ?? []).includes(ids[6]) ? 0 : 1; // ids 순서로 가는 방향 번호
+    const wrong = (step: number) => ids.slice(3, 10).map((_, i) => train({ trainNo: `W${i}`, line: '1003', station: ids[3 + i + step], updn: (1 - fwd) as 0 | 1 }));
+    fixDirections(n, '1003', wrong(0));
+    const fixed = fixDirections(n, '1003', wrong(1)); // 모두 ids 순서로 한 역씩 움직임
     expect(n.flipped?.['1003']).toBe(true);
-    expect(fixed.every((t) => t.updn === toLast)).toBe(true);
-    const right = ids.slice(3, 9).map((st, i) => train({ trainNo: `R${i}`, line: '1004', station: st, updn: toLast, terminal: last }));
-    expect(fixDirections(n, '1004', right)).toEqual(right);
+    expect(fixed.every((t) => t.updn === fwd)).toBe(true);
+
+    // 2호선: 방향 번호대로 움직이면 종착역(성수)과 상관없이 그대로
+    const loop = (step: number) => [220, 225, 230, 235, 205, 210, 215].map((c, i) => train({ trainNo: `L${i}`, station: id2(c + step), updn: 0, terminal: '1002000211' }));
+    fixDirections(n, '1002', loop(0));
+    expect(fixDirections(n, '1002', loop(1))).toEqual(loop(1));
+    expect(n.flipped?.['1002']).toBeFalsy();
   });
 
   it('지금 역에 있는 열차만 위치로 쓴다', () => {
@@ -282,5 +285,46 @@ describe('실시간 도착 시각', () => {
     expect(plan.arrive).toBe(b.arrive);
     // 다음 노선 정보가 없으면 평균 대기로 추정
     expect(planTimes(two.legs, new Map([['1002', byLine.get('1002')!]]), T0).live).toBe(false);
+  });
+});
+
+describe('지금 어디예요? (위치 알려 주기)', () => {
+  const route = findRoute(net, '강남', '종로3가')!;
+  const [first, second] = route.legs;
+  const trip: Trip = { legs: route.legs, mode: 'waiting', startedAt: T0, lead: 1 };
+  // 경로의 역마다 가짜 좌표: 위도를 1km씩 띄운다.
+  const coords = Object.fromEntries(route.legs.flatMap((l) => l.path).map((id, i) => [id, [37.4 + i * 0.009, 127] as [number, number]]));
+
+  it('GPS가 정확하고 경로의 역 근처면 그 역을, 지하(오차 큼)거나 멀면 null을 준다', async () => {
+    const { distance, nearestStop, stopsFrom } = await import('../shared/locate.ts');
+    expect(distance([37.5, 127], [37.5, 127.01])).toBeGreaterThan(870);
+    expect(distance([37.5, 127], [37.5, 127.01])).toBeLessThan(900);
+    // 환승역은 한 번만 나온다
+    const stops = stopsFrom(route.legs, 0);
+    expect(stops).toHaveLength(first.path.length + second.path.length - 1);
+    const target = second.path[3];
+    const [lat, lng] = coords[target];
+    expect(nearestStop(route.legs, 0, coords, { lat: lat + 0.001, lng, accuracy: 30 })).toMatchObject({ leg: 1, index: 3, name: second.names[3] });
+    expect(nearestStop(route.legs, 0, coords, { lat, lng, accuracy: 800 })).toBeNull();
+    expect(nearestStop(route.legs, 0, coords, { lat, lng: lng + 0.05, accuracy: 20 })).toBeNull();
+    // 이미 지난 구간의 역은 찾지 않는다
+    expect(nearestStop(route.legs, 1, coords, { ...{ lat: coords[first.path[0]][0], lng }, accuracy: 20 })).toBeNull();
+  });
+
+  it('알려 준 역 근처의 열차를 찾아 따라가고, 없으면 그 역부터 시간으로 계산한다', async () => {
+    const { placeAt } = await import('../shared/engine.ts');
+    const s = start(trip);
+    const at3 = train({ trainNo: '3301', line: '1003', updn: second.updn, station: second.path[3], terminal: '' });
+    const at1 = train({ trainNo: '3299', line: '1003', updn: second.updn, station: second.path[1], terminal: '' });
+    const placed = placeAt(s, 1, 3, [at1, at3], T0);
+    expect(placed).toMatchObject({ leg: 1, mode: 'onboard', trainNo: '3301', source: 'live' });
+    expect(placed.progress).toBeGreaterThanOrEqual(3);
+
+    const alone = placeAt(s, 1, 3, null, T0);
+    expect(alone).toMatchObject({ leg: 1, mode: 'onboard', trainNo: null, progress: 3, source: 'estimated', placedAt: T0 });
+    // 나중에 열차 목록이 오면, 출발역 쪽 열차가 아니라 알려 준 역 근처 열차를 고른다
+    expect(update(alone, [at1, at3], T0 + 1000).trainNo).toBe('3301');
+    // 내리는 역을 고르면 바로 도착 알람
+    expect(stageOf(placeAt(s, 1, lenOf(second), null, T0), T0)).toBe('arrive');
   });
 });

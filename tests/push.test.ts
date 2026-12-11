@@ -19,6 +19,14 @@ const legsOf = (from: string, to: string) => findRoute(net, from, to)!.legs.map(
 const body = (over: object = {}, legs: unknown[] = legsOf('강남', '신림')) => ({ trip: { legs, mode: 'waiting', lead: 1 }, trainNo: null, progress: null, ...over });
 const parse = (b: unknown, now: number) => parseTracker(b, now, net);
 
+describe('위치를 알려 준 알람', () => {
+  it('사용자가 정한 위치면 서버도 그 근처 열차를 찾도록 표시한다', () => {
+    expect(parse(body({ mode: 'onboard', progress: 4, placed: true }), T0)?.placedAt).toBe(T0);
+    expect(parse(body({ mode: 'onboard', progress: 4 }), T0)?.placedAt).toBeUndefined();
+    expect(parse(body({ placed: true }), T0)?.placedAt).toBeUndefined(); // 위치 없이 표시만 오면 무시
+  });
+});
+
 describe('서버 추적', () => {
   let sent: { at: number; who: string; station: string }[];
   let now: number;

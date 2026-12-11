@@ -1,4 +1,4 @@
-import { BellRing, Check, Smartphone, VolumeX } from 'lucide-react';
+import { BellRing, Check, MapPin, Smartphone, VolumeX } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,7 @@ const LINES_NAME = (line: string) => LINES[line]?.name ?? line;
 import { useLiveTrains } from '@/lib/live';
 import { clock, planTimes, WALK_SEC } from '../../shared/eta.ts';
 import { LineBadge } from './LineBadge';
+import { WhereAmI } from './WhereAmI';
 
 type RideState = ReturnType<typeof useRide>;
 const SOURCE = { live: '실시간 추적 중', estimated: '시간으로 추정 중', searching: '열차 찾는 중' };
@@ -82,6 +83,7 @@ function AlarmScreen({ station, arrived, transfer, onDismiss }: { station: strin
 
 export function Ride({ ride, tracker }: { ride: RideState; tracker: Tracker }) {
   const [choosing, setChoosing] = useState(false);
+  const [locating, setLocating] = useState(false);
   const { progress, left, leftSec } = ride;
   const leg = legOf(tracker);
   const legs = tracker.trip.legs;
@@ -170,6 +172,9 @@ export function Ride({ ride, tracker }: { ride: RideState; tracker: Tracker }) {
             ? <Button variant="secondary" className="h-11 rounded-xl px-4" onClick={ride.boarded}>탔어요</Button>
             : <Button variant="secondary" className="h-11 rounded-xl px-4" onClick={() => setChoosing(true)}>열차 바꾸기</Button>}
         </div>
+        <Button variant="secondary" size="xl" className="mt-3 w-full justify-start" onClick={() => setLocating(true)}>
+          <MapPin aria-hidden className="size-5" />지금 어디예요? 위치 알려 주기
+        </Button>
 
         {!isUnlocked() && (
           <p role="alert" className="mt-4 flex items-center gap-2 rounded-2xl bg-alarm p-4 text-base font-semibold text-alarm-foreground">
@@ -198,6 +203,9 @@ export function Ride({ ride, tracker }: { ride: RideState; tracker: Tracker }) {
           </ul>
         </DrawerContent>
       </Drawer>
+
+      <WhereAmI open={locating} onOpenChange={setLocating} legs={legs} fromLeg={tracker.leg}
+        current={tracker.mode === 'onboard' ? progress : null} onPlace={ride.place} />
 
       {ride.ringing && <AlarmScreen key={ride.ringing} station={ringingStop} arrived={ride.ringing === 'arrive'} transfer={ringingNext} onDismiss={ride.dismiss} />}
     </div>

@@ -276,27 +276,37 @@ const cache = new Map<string, { at: number; trains: Train[] }>();
 const pending = new Map<string, Promise<Train[]>>();
 const TTL = 20_000; // 여러 사용자가 같은 결과를 나눠 쓴다.
 
-/** 노선별로 "이 방향으로 가면 종착역에 닿는가"를 센 표 [그대로, 반대로] */
+/** 노선별로 실제로 움직인 열차가 노선도의 어느 방향으로 갔는지 센 표 [그대로, 반대로] */
 const votes = new Map<string, [number, number]>();
+/** 열차마다 위치 정보에 마지막으로 찍힌 역 */
+const lastSeen = new Map<string, string>();
 
-/** 위치 정보의 상·하행 번호가 노선도와 반대인 노선을 열차 종착역으로 알아내 바로잡는다. */
+/**
+ * 위치 정보의 상·하행 번호가 노선도와 반대인 노선(9호선)을 알아내 바로잡는다.
+ * 같은 열차가 A역에서 B역으로 움직였을 때, 받은 방향 번호로 A에서 B에 닿는지 본다.
+ * 종착역으로 판단하면 순환선(2호선)에서 틀리므로 실제 움직임만 쓴다.
+ */
 export function fixDirections(net: Network, line: string, trains: Train[]): Train[] {
   const v = votes.get(line) ?? [0, 0];
   for (const t of trains) {
-    if (!net.stations[t.terminal] || t.terminal === t.station) continue;
-    const same = reaches(net, t.updn, t.station, t.terminal);
-    const flip = reaches(net, (1 - t.updn) as Updn, t.station, t.terminal);
+    const key = `${line}:${t.trainNo}`;
+    const prev = lastSeen.get(key);
+    lastSeen.set(key, t.station);
+    if (!prev || prev === t.station) continue;
+    const same = reaches(net, t.updn, prev, t.station, 4);
+    const flip = reaches(net, (1 - t.updn) as Updn, prev, t.station, 4);
     if (same !== flip) v[same ? 0 : 1]++;
   }
   votes.set(line, v);
-  if (v[0] + v[1] >= 5) {
-    const flipped = v[1] > v[0] * 2;
-    if (!!net.flipped?.[line] !== flipped) {
+  if (v[0] + v[1] >= 6) {
+    const flipped = v[1] > v[0] * 3;
+    if (!!net.flipped?.[line] !== flipped && (flipped || v[0] > v[1] * 3)) {
       net.flipped = { ...net.flipped, [line]: flipped };
       dirty = true;
-      console.log(`[방향] ${LINES[line]?.name ?? line} 위치 정보의 상·하행을 ${flipped ? '반대로' : '그대로'} 읽어요`);
+      console.log(`[방향] ${LINES[line]?.name ?? line} 위치 정보의 상·하행을 ${flipped ? '반대로' : '그대로'} 읽어요 (움직인 열차 ${v[0]}:${v[1]})`);
     }
   }
+  if (lastSeen.size > 5000) lastSeen.clear();
   return net.flipped?.[line] ? trains.map((t) => ({ ...t, updn: (1 - t.updn) as Updn })) : trains;
 }
 

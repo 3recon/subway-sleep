@@ -35,6 +35,8 @@ export interface Tracker {
   progress: number | null;
   at: number;
   source: 'live' | 'estimated' | 'searching';
+  /** 사용자가 "지금 여기예요"라고 위치를 정해 준 시각 */
+  placedAt?: number;
 }
 
 export type Stage = 'none' | 'soft' | 'strong' | 'arrive';
@@ -153,11 +155,36 @@ export function select(s: Tracker, c: Candidate, now: number): Tracker {
   return { ...s, trainNo: c.train.trainNo, progress: c.progress, at: now, source: 'live' };
 }
 
+/** 진행도 p 근처(within 역 이내)에 있는 일반 열차 중 가장 가까운 것 */
+export function nearTrain(trains: Train[], leg: Leg, p: number, now: number, within = 0.8): Candidate | null {
+  return trains
+    .filter((t) => onLeg(t, leg) && !t.express && reaches(t, leg))
+    .map((train) => ({ train, progress: rawProgress(train, leg, now) }))
+    .filter((c): c is Candidate => c.progress !== null && Math.abs(c.progress - p) <= within)
+    .sort((a, b) => Math.abs(a.progress - p) - Math.abs(b.progress - p))[0] ?? null;
+}
+
+/**
+ * 사용자가 알려 준 위치(legIndex 구간의 index번째 역)로 옮긴다. 이미 탄 것으로 보고,
+ * 그 역 근처에 있는 열차를 다시 찾아 따라간다. 못 찾으면 그 역에서부터 시간으로 추정한다.
+ */
+export function placeAt(s: Tracker, legIndex: number, index: number, trains: Train[] | null, now: number): Tracker {
+  const leg = s.trip.legs[legIndex];
+  if (!leg) return s;
+  const p = Math.max(0, Math.min(lenOf(leg), index));
+  const base: Tracker = { ...s, leg: legIndex, mode: 'onboard', trainNo: null, progress: p, at: now, source: 'estimated', placedAt: now };
+  const near = trains && nearTrain(trains, leg, p, now);
+  // 늦게 깨우는 것보다 일찍 깨우는 편이 안전하니 둘 중 앞선 위치를 쓴다.
+  return near ? { ...select(base, near, now), progress: Math.max(p, near.progress) } : base;
+}
+
 /** 새 열차 목록을 반영한다. 조회에 실패하면 trains = null. */
 export function update(s: Tracker, trains: Train[] | null, now: number): Tracker {
   const leg = legOf(s);
   if (trains && s.trainNo === null) {
-    const picked = autoPick(candidates(trains, s, now), s.mode);
+    // 사용자가 위치를 정해 줬으면 그 근처 열차, 아니면 기다리는/막 탄 열차
+    const exp = s.placedAt && s.mode === 'onboard' ? progressNow(s, now) : null;
+    const picked = exp !== null ? nearTrain(trains, leg, exp, now) : autoPick(candidates(trains, s, now), s.mode);
     if (picked) return select(s, picked, now);
   }
   const expected = progressNow(s, now);

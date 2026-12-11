@@ -39,6 +39,8 @@ function agree(templateCode: string): Promise<boolean> {
 const snapshot = (t: Tracker) => ({
   trip: { mode: t.trip.mode, lead: t.trip.lead, legs: t.trip.legs.map(({ updn, path }) => ({ updn, path })) },
   leg: t.leg, mode: t.mode, trainNo: t.trainNo, progress: progressNow(t, Date.now()),
+  /** 사용자가 위치를 정해 줬으면 서버도 그 근처 열차를 찾는다. */
+  placed: !!t.placedAt,
 });
 
 function loadLink(): Link | null {
@@ -108,6 +110,7 @@ export function usePush(tracker: Tracker | null) {
   const startedAt = tracker?.trip.startedAt;
   const leg = tracker?.leg;
   const mode = tracker?.mode;
+  const placedAt = tracker?.placedAt;
   useEffect(() => {
     const t = latest.current;
     if (!link || !t) return;
@@ -116,7 +119,7 @@ export function usePush(tracker: Tracker | null) {
       setLink(null); // 서버에서 이미 끝난 알람
       setState('error');
     }, () => {});
-  }, [link, trainNo, startedAt, leg, mode, setLink]);
+  }, [link, trainNo, startedAt, leg, mode, placedAt, setLink]);
 
   return { state, connect, disconnect, ack };
 }

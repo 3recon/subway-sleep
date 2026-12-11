@@ -57,6 +57,7 @@ export function parseTracker(body: any, now: number, net: Network): Tracker | nu
   return {
     trip: { legs, mode: t.mode, lead: t.lead, startedAt: now }, leg, mode, trainNo, progress, at: now,
     source: progress === null ? 'searching' : trainNo ? 'live' : 'estimated',
+    ...(body.placed === true && progress !== null ? { placedAt: now } : {}),
   };
 }
 
