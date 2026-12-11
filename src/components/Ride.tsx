@@ -12,12 +12,38 @@ import type { Leg } from '../../shared/route.ts';
 import { LINES } from '../../shared/lines.ts';
 
 const LINES_NAME = (line: string) => LINES[line]?.name ?? line;
+/** 받침이 있으면 '으로', 없거나 ㄹ이면 '로' */
+const ro = (word: string) => {
+  const c = word.charCodeAt(word.length - 1) - 0xac00;
+  return c >= 0 && c <= 11171 && c % 28 !== 0 && c % 28 !== 8 ? '으로' : '로';
+};
 import { useLiveTrains } from '@/lib/live';
 import { clock, planTimes, WALK_SEC } from '../../shared/eta.ts';
 import { LineBadge } from './LineBadge';
 import { WhereAmI } from './WhereAmI';
 
 type RideState = ReturnType<typeof useRide>;
+
+/** 구간마다 노선 색으로 칠한 진행 막대. 구간 시작에 노선 표시를 단다. */
+function JourneyBar({ legs, leg, progress }: { legs: Leg[]; leg: number; progress: number | null }) {
+  return (
+    <div className="mt-4 flex items-end gap-1" aria-hidden>
+      {legs.map((l, j) => {
+        const len = lenOf(l);
+        const done = j < leg ? 1 : j > leg || progress === null ? 0 : Math.max(0, Math.min(1, progress / len));
+        const color = LINES[l.line]?.color ?? 'var(--primary)';
+        return (
+          <div key={j} className="flex min-w-fit flex-col gap-1.5" style={{ flexGrow: len, flexBasis: 0 }}>
+            <LineBadge line={l.line} className="self-start" />
+            <div className="h-2.5 overflow-hidden rounded-full" style={{ backgroundColor: `color-mix(in oklab, ${color} 28%, transparent)` }}>
+              <div className="h-full rounded-full transition-[width] duration-1000 ease-linear" style={{ width: `${done * 100}%`, backgroundColor: color }} />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 const SOURCE = { live: '실시간 추적 중', estimated: '시간으로 추정 중', searching: '열차 찾는 중' };
 
 const SCREEN_ON = '이 화면을 켜 두세요. 화면을 끄거나 다른 앱으로 가면 알람이 울리지 않아요.';
@@ -95,8 +121,6 @@ export function Ride({ ride, tracker }: { ride: RideState; tracker: Tracker }) {
   const boarding = progress !== null && progress < 0.1;
   const stops = left === null ? null : Math.max(0, Math.ceil(left - 0.1));
   const minutes = (sec: number) => Math.max(1, Math.round(sec / 60));
-  const whole = legs.reduce((s, l) => s + lenOf(l), 0);
-  const done = legs.slice(0, tracker.leg).reduce((s, l) => s + lenOf(l), 0) + Math.max(0, Math.min(progress ?? 0, len));
 
   // 지금 열차 위치로 남은 구간의 탑승·도착 시각을 계산한다.
   const now = Date.now();
@@ -107,7 +131,17 @@ export function Ride({ ride, tracker }: { ride: RideState; tracker: Tracker }) {
     ? planTimes(legs.slice(tracker.leg), trains, now)
     : planTimes(rest, trains, now, legArrive + WALK_SEC * 1000));
   const finalArrive = plan && (rest.length || legArrive === null ? plan.arrive : legArrive);
-  const nextBoard = plan && legArrive !== null ? plan.legs[0] : null;
+  /** 구간마다 탑승·도착 예정 시각(지난 구간은 null) */
+  const times = legs.map((_, j): { board: number | null; arrive: number; live: boolean } | null => {
+    if (j < tracker.leg || !plan && j !== tracker.leg) return null;
+    if (j === tracker.leg) {
+      // 아직 타기 전이면 출발역에 들어오는 시각도 보여 준다.
+      if (legArrive !== null) return { board: progress! < 0.1 ? legArrive - secondsLeft(leg, 0) * 1000 : null, arrive: legArrive, live: tracker.source === 'live' };
+      const t = plan?.legs[0];
+      return t ? { board: t.board, arrive: t.arrive, live: t.live } : null;
+    }
+    return plan!.legs[j - tracker.leg - (legArrive === null ? 0 : 1)] ?? null;
+  });
 
   // 환승역 도착 알람은 다음 구간으로 넘어간 뒤에도 그 역 이름으로 보여 준다.
   const ringingLegIndex = ride.ringingLeg ?? tracker.leg;
@@ -117,16 +151,16 @@ export function Ride({ ride, tracker }: { ride: RideState; tracker: Tracker }) {
   let headline: string, sub: string;
   if (progress === null || left === null) {
     headline = tracker.leg ? '갈아탈 열차를 찾고 있어요' : '열차를 찾고 있어요';
-    sub = `${nameAt(leg, 0)}역 ${leg.names[1]} 방면 열차를 확인하고 있어요.`;
+    sub = `${nameAt(leg, 0)}역 ${LINES_NAME(leg.line)} ${leg.names[1]} 방면 열차를 확인하고 있어요.`;
   } else if (boarding) {
     headline = progress > -0.3 ? '열차가 들어와요' : `${minutes(leftSec! - secondsLeft(leg, 0))}분 뒤 열차가 와요`;
-    sub = `${nameAt(leg, 0)}역에서 ${leg.names[1]} 방면 열차를 타세요.`;
+    sub = `${nameAt(leg, 0)}역에서 ${LINES_NAME(leg.line)} ${leg.names[1]} 방면을 타세요.`;
   } else if (left <= 0.15) {
     headline = next ? '갈아탈 역이에요' : '도착했어요';
-    sub = `${stop}역이에요.`;
+    sub = next ? `${stop}역에서 내려 ${LINES_NAME(next.line)}${ro(LINES_NAME(next.line))} 갈아타요.` : `${stop}역이에요.`;
   } else {
     headline = `${stops}역 남았어요`;
-    sub = next ? `약 ${minutes(leftSec!)}분 뒤 ${stop}역에서 갈아타요.` : `약 ${minutes(leftSec!)}분 뒤 도착해요.`;
+    sub = next ? `약 ${minutes(leftSec!)}분 뒤 ${stop}역에서 ${LINES_NAME(next.line)}${ro(LINES_NAME(next.line))} 갈아타요.` : `약 ${minutes(leftSec!)}분 뒤 ${stop}역에 도착해요.`;
   }
 
   return (
@@ -139,31 +173,57 @@ export function Ride({ ride, tracker }: { ride: RideState; tracker: Tracker }) {
           {ride.simulated && <Badge variant="outline" className="h-7 px-3 text-sm">모의 데이터</Badge>}
         </div>
 
-        <p className="mt-8 flex items-center gap-2 text-lg font-semibold text-primary">
-          <LineBadge line={leg.line} />{next ? `${stop}에서 갈아탈 때, ${dest}에서 내릴 때 깨워 드려요` : `${dest}에서 깨워 드려요`}
-        </p>
-        <h1 className="mt-1 text-[40px] leading-tight font-bold tracking-tight tabular-nums">{headline}</h1>
+        <h1 className="mt-8 text-[40px] leading-tight font-bold tracking-tight tabular-nums">{headline}</h1>
         <p className="mt-2 text-lg text-muted-foreground">{sub}</p>
-        {(finalArrive ?? legArrive) && (
-          <p className="mt-3 text-lg font-semibold tabular-nums">
-            {dest} {clock((finalArrive ?? legArrive)!)} 도착 예정
-            {next && nextBoard && <span className="block text-base font-normal text-muted-foreground">{stop}에서 {nextBoard.live ? `${clock(nextBoard.board)} ${LINES_NAME(next.line)} 열차로 갈아타요` : `${LINES_NAME(next.line)}으로 갈아타요`}</span>}
-          </p>
-        )}
 
-        <div className="mt-10" aria-hidden>
-          <div className="relative h-2 rounded-full bg-muted">
-            <div className="h-full rounded-full bg-primary transition-[width] duration-1000 ease-linear" style={{ width: `${Math.min(100, Math.max(0, (done / whole) * 100))}%` }} />
-            {legs.slice(0, -1).map((_, i) => {
-              const at = legs.slice(0, i + 1).reduce((s, l) => s + lenOf(l), 0) / whole;
-              return <span key={i} className="absolute top-1/2 size-3 -translate-1/2 rounded-full border-2 border-background bg-foreground" style={{ left: `${at * 100}%` }} />;
-            })}
+        <section aria-label="여정" className="mt-8 rounded-2xl bg-card p-4">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="text-lg font-bold">{dest} 도착</p>
+            {(finalArrive ?? legArrive) && <p className="text-lg font-bold tabular-nums">{clock((finalArrive ?? legArrive)!)}</p>}
           </div>
-          <div className="mt-3 flex justify-between text-base font-semibold"><span>{nameAt(legs[0], 0)}</span><span>{dest}</span></div>
-          {next && <p className="mt-1 text-sm text-muted-foreground">{legs.slice(0, -1).map((l) => nameAt(l, lenOf(l))).join(', ')}에서 갈아타요</p>}
-        </div>
+          <JourneyBar legs={legs} leg={tracker.leg} progress={progress} />
+          <ol className="mt-4 flex flex-col gap-1">
+            {legs.map((l, j) => {
+              const t = times[j];
+              const isNow = j === tracker.leg;
+              const past = j < tracker.leg;
+              return (
+                <li key={j}>
+                  {j > 0 && (
+                    <p className="flex items-center gap-1.5 py-1.5 pl-9 text-sm font-medium text-muted-foreground">
+                      <BellRing aria-hidden className="size-4 text-alarm" />{l.names[0]}에서 갈아타기
+                    </p>
+                  )}
+                  <div className={`flex items-start gap-3 rounded-xl py-1 ${past ? 'opacity-45' : ''}`}>
+                    <LineBadge line={l.line} className="mt-0.5" />
+                    <div className="min-w-0 flex-1">
+                      <p className={`text-base ${isNow ? 'font-bold' : 'font-semibold'}`}>
+                        {l.names[0]} → {l.names[l.names.length - 1]}
+                        {isNow && <span className="ml-1.5 rounded-md bg-primary/15 px-1.5 py-0.5 align-middle text-xs font-semibold text-primary">지금</span>}
+                      </p>
+                      <p className="text-sm text-muted-foreground tabular-nums">
+                        {past ? '지났어요' : `${l.names[1]} 방면 · ${lenOf(l)}개 역`}
+                      </p>
+                      {!past && t && (
+                        <p className={`text-sm tabular-nums ${isNow ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}>
+                          {t.board ? `${clock(t.board)} 타고 → ` : ''}{clock(t.arrive)} 도착
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+            <li className="flex items-center gap-1.5 pt-1.5 pl-9 text-sm font-medium text-muted-foreground">
+              <BellRing aria-hidden className="size-4 text-alarm" />{dest}에서 내리기
+            </li>
+          </ol>
+          <p className="mt-3 flex items-center gap-1.5 border-t border-border pt-3 text-sm text-muted-foreground">
+            <BellRing aria-hidden className="size-4 text-alarm" />표시한 역 {tracker.trip.lead}역 전부터 깨워 드려요
+          </p>
+        </section>
 
-        <div className="mt-8 flex items-center justify-between gap-3 rounded-2xl bg-card p-4">
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl bg-card p-4">
           <div>
             <p className="text-sm text-muted-foreground">{tracker.trainNo ? `${tracker.trainNo} 열차 위치` : '내 열차'}</p>
             <p className="mt-0.5 text-lg font-semibold">{progress === null ? '아직 못 찾았어요' : tracker.trainNo ? where(leg, Math.min(progress, len)) : '시간으로 계산하고 있어요'}</p>

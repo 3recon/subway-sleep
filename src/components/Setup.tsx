@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import * as alarm from '@/lib/alarm';
-import { specLabel, useNetwork, useRoute, useSavedRoutes, useStationNames, type RouteSpec } from '@/lib/network';
+import { specLabel, useLineStations, useNetwork, useRoute, useSavedRoutes, useStationNames, type RouteSpec } from '@/lib/network';
 import { useLiveTrains, useNow } from '@/lib/live';
 import { fetchPushConfig } from '@/lib/push';
 import type { Trip } from '../../shared/engine.ts';
@@ -96,6 +96,7 @@ type Picking = { kind: 'from' | 'to' } | { kind: 'via'; index: number } | null;
 export function Setup({ onStart }: { onStart: (trip: Trip, push: boolean) => void }) {
   const { network, simulated, error } = useNetwork();
   const stations = useStationNames(network);
+  const lineStations = useLineStations(network);
   const saved = useSavedRoutes();
   const [spec, setSpec] = useState<Partial<RouteSpec> & { via: string[]; mode: RouteSpec['mode'] }>({ via: [], mode: 'fast' });
   const route = useRoute(network, spec);
@@ -224,7 +225,7 @@ export function Setup({ onStart }: { onStart: (trip: Trip, push: boolean) => voi
         <Button size="xl" className="w-full" disabled={!route || spec.via.some((v) => !v)} onClick={begin}>알람 시작하기</Button>
       </div>
 
-      <StationPicker open={picking !== null} stations={stations}
+      <StationPicker open={picking !== null} stations={stations} lines={lineStations}
         title={picking?.kind === 'from' ? '어디서 타세요?' : picking?.kind === 'to' ? '어디서 내리세요?' : '어디를 거쳐 갈까요?'}
         exclude={exclude(picking?.kind === 'via' ? spec.via[picking.index] : picking ? spec[picking.kind] : undefined)}
         onClose={() => { setPicking(null); setSpec((s) => ({ ...s, via: s.via.filter(Boolean) })); }} onPick={pick} />

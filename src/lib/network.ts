@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { LINES } from '../../shared/lines.ts';
 import type { Network } from '../../shared/network.ts';
 import { findRoute, namesOf, type Route, type RouteMode } from '../../shared/route.ts';
 
@@ -43,6 +44,22 @@ export function useStationNames(net: Network | null): StationName[] {
     return [...namesOf(net)]
       .map(([name, ids]) => ({ name, lines: [...new Set(ids.map((id) => net.stations[id].line))].sort() }))
       .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  }, [net]);
+}
+
+/** 한 노선의 역 이름(노선을 따라가는 순서) */
+export interface LineStations { line: string; names: string[] }
+
+/** 노선별 역 목록. 1~9호선, 그다음 나머지 노선 순서이고 역은 노선을 따라가는 순서다. */
+export function useLineStations(net: Network | null): LineStations[] {
+  return useMemo(() => {
+    if (!net) return [];
+    const nameOf = new Map<string, string>();
+    for (const [name, ids] of namesOf(net)) for (const id of ids) nameOf.set(id, name);
+    const ids = Object.keys(net.stations).sort();
+    return Object.keys(LINES)
+      .map((line) => ({ line, names: [...new Set(ids.filter((id) => net.stations[id].line === line).map((id) => nameOf.get(id)!).filter(Boolean))] }))
+      .filter((l) => l.names.length);
   }, [net]);
 }
 
